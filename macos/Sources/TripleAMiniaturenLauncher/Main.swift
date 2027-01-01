@@ -4,12 +4,14 @@ import MiniaturenCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var receivedDocument = false
     private var launcherWindow: NSWindow?
     private var statusLabel: NSTextField?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        if CommandLine.arguments.count > 1 {
+        guard !receivedDocument else { return }
+        if CommandLine.arguments.count == 2, !CommandLine.arguments[1].hasPrefix("-") {
             _ = openSavegame(URL(fileURLWithPath: CommandLine.arguments[1]))
         } else {
             showLauncherWindow()
@@ -42,7 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openSavegame(_ url: URL) -> Bool {
-        guard TripleAInstallation.isSavegame(url),
+        receivedDocument = true
+        guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              TripleAInstallation.isSavegame(url),
               FileManager.default.isReadableFile(atPath: url.path) else {
             showError(LauncherError.invalidSavegame(url).localizedDescription)
             return false
@@ -55,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let installation = try TripleAInstallation.detect()
             let packageRoot = Bundle.main.resourceURL!
                 .appendingPathComponent("MiniaturenEdition", isDirectory: true)
+            try SkinSelection.backup()
             let warnings = try installSkins(installation: installation, packageRoot: packageRoot)
 
             let classes = packageRoot.appendingPathComponent("classes", isDirectory: true)
@@ -67,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try process.run()
             launcherWindow?.orderOut(nil)
             statusLabel?.stringValue = "TripleA wurde gestartet."
-            if !warnings.isEmpty {
+            if warnings.count == 2 {
                 showWarning(warnings.joined(separator: "\n"))
             }
             return true
@@ -153,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false)
+        window.isReleasedWhenClosed = false
         window.title = "TripleA Miniaturen"
         window.contentView = content
         window.center()
@@ -184,7 +190,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct LauncherEntry {
     @MainActor
     static func main() {
+        if CommandLine.arguments == [CommandLine.arguments[0], "--restore-skins"] {
+            do { try SkinSelection.restore() }
+            catch { FileHandle.standardError.write(Data(error.localizedDescription.utf8)); exit(1) }
+            return
+        }
         let application = NSApplication.shared
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: "Miniaturen", action: nil, keyEquivalent: "")
+        item.submenu = NSMenu()
+        item.submenu?.addItem(withTitle: "TripleA Miniaturen beenden",
+                              action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        application.mainMenu = menu
         let delegate = AppDelegate()
         application.delegate = delegate
         withExtendedLifetime(delegate) {
